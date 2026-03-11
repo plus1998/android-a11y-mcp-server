@@ -1,0 +1,143 @@
+package com.droidmcp.app.mcp
+
+import com.droidmcp.app.dispatch.ActionDispatcher
+import com.droidmcp.app.model.ActionCommand
+import com.droidmcp.app.model.NavAction
+import com.droidmcp.app.model.SwipeDirection
+import com.droidmcp.app.model.ToolResult
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+
+data class ToolSpec(
+    val name: String,
+    val description: String,
+    val inputSchema: JsonObject,
+)
+
+object McpToolRegistry {
+    private val tools = listOf(
+        ToolSpec(
+            name = "get_ui_tree",
+            description = "Capture current Android UI tree and return pruned interactive nodes.",
+            inputSchema = buildJsonObject {
+                put("type", "object")
+                put("properties", JsonObject(emptyMap()))
+            },
+        ),
+        ToolSpec(
+            name = "click_node",
+            description = "Tap the node returned by get_ui_tree using node_id.",
+            inputSchema = buildJsonObject {
+                put("type", "object")
+                putJsonObject("properties") {
+                    putJsonObject("node_id") { put("type", "string") }
+                }
+                put("required", JsonArray(listOf(JsonPrimitive("node_id"))))
+            },
+        ),
+        ToolSpec(
+            name = "input_text",
+            description = "Click editable node and input provided text.",
+            inputSchema = buildJsonObject {
+                put("type", "object")
+                putJsonObject("properties") {
+                    putJsonObject("node_id") { put("type", "string") }
+                    putJsonObject("text") { put("type", "string") }
+                }
+                put("required", JsonArray(listOf(JsonPrimitive("node_id"), JsonPrimitive("text"))))
+            },
+        ),
+        ToolSpec(
+            name = "swipe",
+            description = "Swipe from screen center by direction.",
+            inputSchema = buildJsonObject {
+                put("type", "object")
+                putJsonObject("properties") {
+                    putJsonObject("direction") {
+                        put("type", "string")
+                        put("enum", JsonArray(listOf(
+                            JsonPrimitive("up"), JsonPrimitive("down"), JsonPrimitive("left"), JsonPrimitive("right")
+                        )))
+                    }
+                }
+                put("required", JsonArray(listOf(JsonPrimitive("direction"))))
+            },
+        ),
+        ToolSpec(
+            name = "system_action",
+            description = "Trigger Android system navigation action.",
+            inputSchema = buildJsonObject {
+                put("type", "object")
+                putJsonObject("properties") {
+                    putJsonObject("action") {
+                        put("type", "string")
+                        put("enum", JsonArray(listOf(
+                            JsonPrimitive("home"), JsonPrimitive("back"), JsonPrimitive("recents")
+                        )))
+                    }
+                }
+                put("required", JsonArray(listOf(JsonPrimitive("action"))))
+            },
+        ),
+    )
+
+    fun listTools(): List<ToolSpec> = tools
+
+    suspend fun callTool(name: String, arguments: JsonObject): ToolResult {
+        return when (name) {
+            "get_ui_tree" -> ActionDispatcher.submit(ActionCommand.GetUiTree)
+            "click_node" -> {
+                val nodeId = arguments["node_id"]?.jsonPrimitive?.contentOrNull
+                if (nodeId.isNullOrBlank()) ToolResult(false, "missing node_id")
+                else ActionDispatcher.submit(ActionCommand.ClickNode(nodeId))
+            }
+            "input_text" -> {
+                val nodeId = arguments["node_id"]?.jsonPrimitive?.contentOrNull
+                val text = arguments["text"]?.jsonPrimitive?.contentOrNull
+                if (nodeId.isNullOrBlank() || text == null) ToolResult(false, "missing node_id or text")
+                else ActionDispatcher.submit(ActionCommand.InputText(nodeId, text))
+            }
+            "swipe" -> {
+                val directionRaw = arguments["direction"]?.jsonPrimitive?.contentOrNull
+                val direction = when (directionRaw?.lowercase()) {
+                    "up" -> SwipeDirection.UP
+                    "down" -> SwipeDirection.DOWN
+                    "left" -> SwipeDirection.LEFT
+                    "right" -> SwipeDirection.RIGHT
+                    else -> null
+                }
+                if (direction == null) ToolResult(false, "invalid direction")
+                else ActionDispatcher.submit(ActionCommand.Swipe(direction))
+            }
+            "system_action" -> {
+                val actionRaw = arguments["action"]?.jsonPrimitive?.contentOrNull
+                val action = when (actionRaw?.lowercase()) {
+                    "home" -> NavAction.HOME
+                    "back" -> NavAction.BACK
+                    "recents" -> NavAction.RECENTS
+                    else -> null
+                }
+                if (action == null) ToolResult(false, "invalid action")
+                else ActionDispatcher.submit(ActionCommand.SystemAction(action))
+            }
+            else -> ToolResult(false, "unknown tool: $name")
+        }
+    }
+
+    fun toolsAsJsonArray(): JsonArray = buildJsonArray {
+        for (tool in tools) {
+            add(buildJsonObject {
+                put("name", tool.name)
+                put("description", tool.description)
+                put("inputSchema", tool.inputSchema)
+            })
+        }
+    }
+}

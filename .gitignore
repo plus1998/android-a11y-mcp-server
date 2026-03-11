@@ -1,0 +1,43 @@
+# macOS
+.DS_Store
+
+# IntelliJ / Android Studio
+.idea/
+*.iml
+
+# Local configuration
+local.properties
+
+# Gradle
+.gradle/
+build/
+**/build/
+
+# Captures and logs
+captures/
+*.log
+
+# Android-specific
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Native build outputs
+.externalNativeBuild/
+.cxx/
+
+# Keystore and signing
+*.jks
+*.keystore
+
+# Google Services (optional - include only if needed)
+# google-services.json
+
+# Kotlin metadata
+*.kotlin_module
+
+# Temporary files
+*.swp
+*.swo
+*~

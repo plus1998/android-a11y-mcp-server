@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Droid MCP</string>
+    <string name="a11y_service_desc">Provides Android UI inspection and control for MCP tools.</string>
+</resources>

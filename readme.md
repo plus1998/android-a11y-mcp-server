@@ -2,7 +2,7 @@
 系统设计文档：Android Native MCP Server (基于 A11y)
 1. 项目概述 (Project Overview)
 项目名称: Droid-MCP-Native
-项目目标: 在 Android 设备端本地运行一个标准的 MCP (Model Context Protocol) Server，通过 HTTP SSE (Server-Sent Events) 协议向局域网内的 MCP Client（如 Claude）暴露 Android 系统的 UI 检视与操控能力。
+项目目标: 在 Android 设备端本地运行一个标准的 MCP (Model Context Protocol) Server，通过 HTTP Stream 传输向局域网内的 MCP Client（如 Claude）暴露 Android 系统的 UI 检视与操控能力。
 核心技术栈:
 语言: Kotlin
 UI 框架: Jetpack Compose
@@ -17,8 +17,7 @@ Plaintext
 
 [ MCP Client (Claude/Cursor) ] 
        | (LAN / Wi-Fi) 
-       | HTTP GET /sse (Streamable 长连接)
-       | HTTP POST /messages (JSON-RPC)
+       | HTTP Stream /mcp (MCP 单端点)
        V
 +---------------------------------------------------+
 |                  Android APK                      |
@@ -29,9 +28,9 @@ Plaintext
 |  - 权限状态指示器 (A11y, 通知权限)                 |
 |                                                   |
 |  [ 2. Service Layer (McpForegroundService) ]      |
-|  - 内置 Ktor Server 监听 8080 端口                 |
+|  - 内置 Ktor Server 监听动态端口                    |
 |  - 承载 `modelcontextprotocol/kotlin-sdk` 实例    |
-|  - 维护 SSE 会话与生命周期                         |
+|  - 承载 MCP Stream 会话与生命周期                  |
 |                                                   |
 |  [ 3. Execution Layer (A11yActionDispatcher) ]    |
 |  - 获取屏幕节点 (AccessibilityNodeInfo)            |
@@ -43,10 +42,9 @@ Plaintext
 3. 核心模块设计 (Core Modules)
 3.1 McpForegroundService (MCP 服务端)
 职责: 作为 Android 前台服务运行，确保 Ktor 服务器在应用退到后台时不被系统休眠。
-网络协议: 严格遵循 MCP 规范的 HTTP 传输。
-GET /sse: 返回 text/event-stream，建立单向事件流。
-POST /messages?sessionId=xxx: 接收 Client 的 Tool Call 请求。
-SDK 集成: 使用 kotlin-sdk 的 Server 类构建，通过 SseServerTransport 桥接 Ktor。
+网络协议: 严格遵循 MCP 规范的 HTTP Stream 传输。
+路由: 使用单端点 `/mcp` 承载 MCP 会话与消息。
+SDK 集成: 使用 kotlin-sdk 的 Server 类构建，通过官方 Ktor 扩展挂载 MCP 路由。
 3.2 A11yService (无障碍服务执行器)
 职责: 继承 AccessibilityService，是实际与 Android 系统 UI 交互的模块。
 数据通信: 由于 A11yService 和 McpForegroundService 是独立的组件，需通过单例 (Singleton) 或 Kotlin Coroutines SharedFlow/Channel (如 ActionDispatcher 类) 进行指令下发和结果回调。
@@ -54,7 +52,7 @@ SDK 集成: 使用 kotlin-sdk 的 Server 类构建，通过 SseServerTransport �
 职责: 提供直观的运行状态。
 核心 UI 元素:
 Server Status: 运行中/已停止 (🟢/🔴)。
-Network Info: http://<WIFI_IP>:8080/sse (提供一键复制按钮)。
+Network Info: http://<WIFI_IP>:<PORT>/mcp (提供一键复制按钮)。
 Tools List: 动态读取 MCP Server 实例中的 tools 列表并展示其 name 和 description。
 Permission Requests: 检查并引导开启无障碍权限的按钮。
 4. MCP Tools 接口契约 (API Contract)
@@ -120,15 +118,15 @@ JSON
 检查 Wi-Fi 连接，获取局域网 IPv4 地址。
 检查并请求 A11y 权限。
 启动 McpForegroundService，初始化 Server 实例并注册 Tools。
-启动 Ktor 引擎监听 8080 端口，绑定 MCP SSE 路由。
+启动 Ktor 引擎监听动态端口，绑定 MCP HTTP Stream 路由 `/mcp`。
 UI 状态更新为“Server Running”，显示 IP 和 Tools 列表。
 6.2 Tool Call 寻址与执行流程 (以点击为例)
-Client 通过 HTTP POST 发送 {"method": "tools/call", "params": {"name": "click_node", "arguments": {"node_id": "n_001"}}}。
-Ktor 接收请求并传递给 Kotlin MCP SDK。
+Client 通过 MCP 会话调用 `tools/call`（如 `click_node`）。
+Ktor 路由将消息交给 Kotlin MCP SDK。
 MCP SDK 路由到 click_node 的处理函数。
 处理函数通过 ActionDispatcher 将指令传递给后台运行的 A11yService。
 A11yService 根据 n_001 在缓存树中查找到对应的屏幕坐标，调用 dispatchGesture 模拟点击。
-执行完毕后，协程恢复，Ktor 向 Client 返回 ToolResult。
+执行完毕后，协程恢复，MCP SDK 向 Client 返回 ToolResult。
 7. 约束与注意事项 (Constraints & Notes for LLM generation)
 线程安全: Ktor 请求在后台线程执行，而某些 A11y 操作可能需要在主线程或特定协程上下文中调度。请合理使用 Dispatchers.Main 和 Dispatchers.IO。
 内存泄露防护: 缓存的 AccessibilityNodeInfo 必须在屏幕变化或 AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED 时及时 .recycle() 和清空。
