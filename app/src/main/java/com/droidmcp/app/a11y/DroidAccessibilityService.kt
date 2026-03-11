@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.util.DisplayMetrics
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.droidmcp.app.model.ActionCommand
 import com.droidmcp.app.model.BoundsCenter
 import com.droidmcp.app.model.NavAction
@@ -20,11 +21,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.put
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 class DroidAccessibilityService : AccessibilityService(), A11yController {
+    private data class NodeStats(
+        val totalNodes: Int,
+        val visibleNodes: Int,
+        val meaningfulNodes: Int,
+        val maxDepth: Int,
+    )
+
     private val idCounter = AtomicInteger(0)
     private val nodeCenterCache = ConcurrentHashMap<String, BoundsCenter>()
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
@@ -41,9 +53,7 @@ class DroidAccessibilityService : AccessibilityService(), A11yController {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
-            event?.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-        ) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             clearNodeCache()
         }
     }
@@ -53,6 +63,7 @@ class DroidAccessibilityService : AccessibilityService(), A11yController {
     override suspend fun execute(command: ActionCommand): ToolResult = withContext(Dispatchers.Main.immediate) {
         when (command) {
             ActionCommand.GetUiTree -> getUiTreeResult()
+            ActionCommand.DebugWindows -> debugWindowsResult()
             is ActionCommand.ClickNode -> clickNode(command.nodeId)
             is ActionCommand.InputText -> inputText(command.nodeId, command.text)
             is ActionCommand.Swipe -> swipe(command.direction)
@@ -116,6 +127,163 @@ class DroidAccessibilityService : AccessibilityService(), A11yController {
             }
         }
         return metrics
+    }
+
+    private fun debugWindowsResult(): ToolResult {
+        val activeRoot = rootInActiveWindow
+        val allWindows = windows.orEmpty()
+        val windowRoots = mutableListOf<AccessibilityNodeInfo>()
+
+        return try {
+            val payload = buildJsonObject {
+                put("active_package", activeRoot?.packageName?.toString().orEmpty())
+                put("window_count", allWindows.size)
+                put("windows", buildJsonArray {
+                    allWindows.forEachIndexed { index, window ->
+                        val root = window.root
+                        if (root != null) {
+                            windowRoots += root
+                        }
+
+                        val bounds = Rect()
+                        window.getBoundsInScreen(bounds)
+                        val stats = root?.let { collectNodeStats(it) }
+                        val sampleTexts = root?.let { collectSampleTexts(it, limit = 8) }.orEmpty()
+
+                        add(buildJsonObject {
+                            put("index", index)
+                            put("id", window.id)
+                            put("type", windowTypeName(window.type))
+                            put("layer", window.layer)
+                            put("active", window.isActive)
+                            put("focused", window.isFocused)
+                            put("accessibility_focused", window.isAccessibilityFocused)
+                            put("title", window.title?.toString().orEmpty())
+                            put("bounds", buildJsonObject {
+                                put("left", bounds.left)
+                                put("top", bounds.top)
+                                put("right", bounds.right)
+                                put("bottom", bounds.bottom)
+                            })
+                            put("has_root", root != null)
+                            if (root != null) {
+                                put("root_package", root.packageName?.toString().orEmpty())
+                                put("root_class", root.className?.toString().orEmpty())
+                                put("root_child_count", root.childCount)
+                                put("root_visible", root.isVisibleToUser)
+                                put("root_clickable", root.isClickable)
+                                if (stats != null) {
+                                    put("stats", buildJsonObject {
+                                        put("total_nodes", stats.totalNodes)
+                                        put("visible_nodes", stats.visibleNodes)
+                                        put("meaningful_nodes", stats.meaningfulNodes)
+                                        put("max_depth", stats.maxDepth)
+                                    })
+                                }
+                                put("sample_texts", buildJsonArray {
+                                    sampleTexts.forEach { add(JsonPrimitive(it)) }
+                                })
+                            }
+                        })
+                    }
+                })
+            }
+            ToolResult(success = true, message = "ok", data = payload)
+        } finally {
+            activeRoot?.recycle()
+            windowRoots.forEach { it.recycle() }
+        }
+    }
+
+    private fun windowTypeName(type: Int): String = when (type) {
+        AccessibilityWindowInfo.TYPE_APPLICATION -> "APPLICATION"
+        AccessibilityWindowInfo.TYPE_INPUT_METHOD -> "INPUT_METHOD"
+        AccessibilityWindowInfo.TYPE_SYSTEM -> "SYSTEM"
+        AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY -> "ACCESSIBILITY_OVERLAY"
+        AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER -> "SPLIT_SCREEN_DIVIDER"
+        else -> "UNKNOWN($type)"
+    }
+
+    private fun collectNodeStats(root: AccessibilityNodeInfo): NodeStats {
+        var totalNodes = 0
+        var visibleNodes = 0
+        var meaningfulNodes = 0
+        var maxDepth = 0
+
+        fun dfs(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null) return
+            runCatching {
+                totalNodes += 1
+                maxDepth = maxDepth.coerceAtLeast(depth)
+
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                val visible = rect.width() > 0 && rect.height() > 0 && (node.isVisibleToUser || node.isFocusable || node.isClickable)
+                if (visible) visibleNodes += 1
+
+                val text = node.text?.toString().orEmpty().trim()
+                val desc = node.contentDescription?.toString().orEmpty().trim()
+                val classType = node.className?.toString().orEmpty().substringAfterLast('.')
+                val meaningful = node.isClickable ||
+                    node.isFocusable ||
+                    node.isEditable ||
+                    text.isNotEmpty() ||
+                    desc.isNotEmpty() ||
+                    classType.contains("TextView") ||
+                    classType.contains("EditText") ||
+                    classType.contains("Button") ||
+                    classType.contains("ImageView")
+                if (meaningful) meaningfulNodes += 1
+            }
+
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i)
+                if (child != null) {
+                    dfs(child, depth + 1)
+                    child.recycle()
+                }
+            }
+        }
+
+        dfs(root, 0)
+        return NodeStats(
+            totalNodes = totalNodes,
+            visibleNodes = visibleNodes,
+            meaningfulNodes = meaningfulNodes,
+            maxDepth = maxDepth,
+        )
+    }
+
+    private fun collectSampleTexts(root: AccessibilityNodeInfo, limit: Int): List<String> {
+        val out = mutableListOf<String>()
+
+        fun dfs(node: AccessibilityNodeInfo?) {
+            if (node == null || out.size >= limit) return
+
+            runCatching {
+                val text = node.text?.toString().orEmpty().trim()
+                val desc = node.contentDescription?.toString().orEmpty().trim()
+                val classType = node.className?.toString().orEmpty().substringAfterLast('.')
+
+                if (text.isNotEmpty()) out += "text:$text"
+                if (desc.isNotEmpty()) out += "desc:$desc"
+                if (out.size < limit && text.isEmpty() && desc.isEmpty() && node.isClickable) {
+                    out += "clickable:$classType"
+                }
+            }
+
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i)
+                if (child != null) {
+                    dfs(child)
+                    child.recycle()
+                    if (out.size >= limit) return
+                }
+            }
+        }
+
+        dfs(root)
+        return out.take(limit)
     }
 
     private fun traverseAndCollect(node: AccessibilityNodeInfo?, out: MutableList<UiNode>) {

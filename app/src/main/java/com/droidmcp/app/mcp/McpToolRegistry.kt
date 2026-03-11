@@ -32,6 +32,14 @@ object McpToolRegistry {
             },
         ),
         ToolSpec(
+            name = "debug_windows",
+            description = "Inspect accessibility windows and root-node stats for troubleshooting missing UI trees.",
+            inputSchema = buildJsonObject {
+                put("type", "object")
+                put("properties", JsonObject(emptyMap()))
+            },
+        ),
+        ToolSpec(
             name = "click_node",
             description = "Tap the node returned by get_ui_tree using node_id.",
             inputSchema = buildJsonObject {
@@ -93,6 +101,7 @@ object McpToolRegistry {
     suspend fun callTool(name: String, arguments: JsonObject): ToolResult {
         return when (name) {
             "get_ui_tree" -> ActionDispatcher.submit(ActionCommand.GetUiTree)
+            "debug_windows" -> ActionDispatcher.submit(ActionCommand.DebugWindows)
             "click_node" -> {
                 val nodeId = arguments["node_id"]?.jsonPrimitive?.contentOrNull
                 if (nodeId.isNullOrBlank()) ToolResult(false, "missing node_id")
