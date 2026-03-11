@@ -61,19 +61,30 @@ class DroidAccessibilityService : AccessibilityService(), A11yController {
     }
 
     private fun getUiTreeResult(): ToolResult {
-        val root = rootInActiveWindow
+        val activeRoot = rootInActiveWindow
             ?: return ToolResult(success = false, message = "No active window")
 
         idCounter.set(0)
         clearNodeCache()
 
+        val extraRoots = mutableListOf<AccessibilityNodeInfo>()
         val nodes = mutableListOf<UiNode>()
         try {
-            traverseAndCollect(root, nodes)
-            val metrics = screenMetrics(root)
+            traverseAndCollect(activeRoot, nodes)
+
+            // Some apps expose UI in non-active accessibility windows.
+            if (nodes.isEmpty()) {
+                windows.orEmpty().forEach { window ->
+                    val root = window.root ?: return@forEach
+                    extraRoots += root
+                    traverseAndCollect(root, nodes)
+                }
+            }
+
+            val metrics = screenMetrics(activeRoot)
             val result = UiTree(
                 screen_resolution = ScreenResolution(metrics.widthPixels, metrics.heightPixels),
-                current_package = root.packageName?.toString().orEmpty(),
+                current_package = activeRoot.packageName?.toString().orEmpty(),
                 nodes = nodes,
             )
             return ToolResult(
@@ -82,7 +93,8 @@ class DroidAccessibilityService : AccessibilityService(), A11yController {
                 data = json.encodeToJsonElement(result),
             )
         } finally {
-            root.recycle()
+            activeRoot.recycle()
+            extraRoots.forEach { it.recycle() }
         }
     }
 
@@ -108,13 +120,22 @@ class DroidAccessibilityService : AccessibilityService(), A11yController {
 
     private fun traverseAndCollect(node: AccessibilityNodeInfo?, out: MutableList<UiNode>) {
         if (node == null) return
-        try {
+        runCatching {
             val rect = Rect()
             node.getBoundsInScreen(rect)
-            val visible = node.isVisibleToUser && rect.width() > 0 && rect.height() > 0
+            val visible = rect.width() > 0 && rect.height() > 0 && (node.isVisibleToUser || node.isFocusable || node.isClickable)
             val text = node.text?.toString().orEmpty().trim()
             val desc = node.contentDescription?.toString().orEmpty().trim()
-            val meaningful = node.isClickable || text.isNotEmpty() || desc.isNotEmpty()
+            val classType = node.className?.toString().orEmpty().substringAfterLast('.')
+            val meaningful = node.isClickable ||
+                node.isFocusable ||
+                node.isEditable ||
+                text.isNotEmpty() ||
+                desc.isNotEmpty() ||
+                classType.contains("TextView") ||
+                classType.contains("EditText") ||
+                classType.contains("Button") ||
+                classType.contains("ImageView")
 
             if (visible && meaningful) {
                 val nodeId = "n_${idCounter.incrementAndGet().toString().padStart(3, '0')}"
@@ -125,23 +146,21 @@ class DroidAccessibilityService : AccessibilityService(), A11yController {
                 nodeCenterCache[nodeId] = center
                 out += UiNode(
                     node_id = nodeId,
-                    class_type = node.className?.toString().orEmpty().substringAfterLast('.'),
+                    class_type = classType,
                     text = text,
                     content_desc = desc,
                     clickable = node.isClickable,
                     bounds = center,
                 )
             }
+        }
 
-            for (i in 0 until node.childCount) {
-                val child = node.getChild(i)
-                if (child != null) {
-                    traverseAndCollect(child, out)
-                    child.recycle()
-                }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i)
+            if (child != null) {
+                traverseAndCollect(child, out)
+                child.recycle()
             }
-        } catch (_: Throwable) {
-            // Ignore malformed node branch and continue collecting best-effort tree.
         }
     }
 
