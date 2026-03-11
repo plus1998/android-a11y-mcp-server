@@ -70,7 +70,7 @@ class DroidAccessibilityService : AccessibilityService(), A11yController {
         val nodes = mutableListOf<UiNode>()
         try {
             traverseAndCollect(root, nodes)
-            val metrics = DisplayMetrics().also { display?.getRealMetrics(it) }
+            val metrics = screenMetrics(root)
             val result = UiTree(
                 screen_resolution = ScreenResolution(metrics.widthPixels, metrics.heightPixels),
                 current_package = root.packageName?.toString().orEmpty(),
@@ -84,6 +84,26 @@ class DroidAccessibilityService : AccessibilityService(), A11yController {
         } finally {
             root.recycle()
         }
+    }
+
+    private fun screenMetrics(root: AccessibilityNodeInfo? = null): DisplayMetrics {
+        val metrics = DisplayMetrics().apply {
+            setTo(resources.displayMetrics)
+        }
+        if (metrics.widthPixels > 0 && metrics.heightPixels > 0) {
+            return metrics
+        }
+
+        // Fallback for edge devices where resource metrics may be unavailable temporarily.
+        if (root != null) {
+            val rect = Rect()
+            root.getBoundsInScreen(rect)
+            if (rect.width() > 0 && rect.height() > 0) {
+                metrics.widthPixels = rect.width()
+                metrics.heightPixels = rect.height()
+            }
+        }
+        return metrics
     }
 
     private fun traverseAndCollect(node: AccessibilityNodeInfo?, out: MutableList<UiNode>) {
@@ -154,7 +174,7 @@ class DroidAccessibilityService : AccessibilityService(), A11yController {
     }
 
     private suspend fun swipe(direction: SwipeDirection): ToolResult {
-        val metrics = DisplayMetrics().also { display?.getRealMetrics(it) }
+        val metrics = screenMetrics()
         if (metrics.widthPixels == 0 || metrics.heightPixels == 0) {
             return ToolResult(false, "screen metrics unavailable")
         }
