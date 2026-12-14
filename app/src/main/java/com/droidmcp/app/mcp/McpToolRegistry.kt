@@ -79,6 +79,17 @@ object McpToolRegistry {
             },
         ),
         ToolSpec(
+            name = "launch_app",
+            description = "Request app launch by exactly one of package_name or exact launcher app_name. Verify foreground with get_ui_tree.",
+            inputSchema = buildJsonObject {
+                put("type", "object")
+                putJsonObject("properties") {
+                    putJsonObject("package_name") { put("type", "string") }
+                    putJsonObject("app_name") { put("type", "string") }
+                }
+            },
+        ),
+        ToolSpec(
             name = "system_action",
             description = "Trigger Android system navigation action.",
             inputSchema = buildJsonObject {
@@ -100,6 +111,17 @@ object McpToolRegistry {
 
     suspend fun callTool(name: String, arguments: JsonObject): ToolResult {
         return when (name) {
+            "launch_app" -> {
+                val key = arguments.keys.singleOrNull()
+                if (key != "package_name" && key != "app_name") {
+                    return ToolResult(false, "Provide exactly one of package_name or app_name")
+                }
+                val value = arguments[key] as? JsonPrimitive
+                if (value == null || !value.isString || value.content.isBlank()) {
+                    return ToolResult(false, "$key must be a non-empty string")
+                }
+                ActionDispatcher.submit(ActionCommand.LaunchApp(value.content.trim(), byName = key == "app_name"))
+            }
             "get_ui_tree" -> ActionDispatcher.submit(ActionCommand.GetUiTree)
             "debug_windows" -> ActionDispatcher.submit(ActionCommand.DebugWindows)
             "click_node" -> {

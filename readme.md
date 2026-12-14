@@ -77,6 +77,10 @@ swipe
 {"direction": "up/down/left/right"}
 执行结果状态
 在屏幕中央执行对应方向的全局滑动操作。
+launch_app
+{"package_name": "com.android.settings"} 或 {"app_name": "设置"}
+传入包名或当前系统语言下的完整桌面名称，二选一。同名时返回候选包名。
+需启用无障碍服务。成功表示已提交启动请求，可用 get_ui_tree 的 current_package 确认前台应用。
 system_action
 {"action": "home/back/recents"}
 执行结果状态

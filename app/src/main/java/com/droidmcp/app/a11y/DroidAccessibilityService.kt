@@ -2,6 +2,8 @@ package com.droidmcp.app.a11y
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
@@ -64,10 +66,39 @@ class DroidAccessibilityService : AccessibilityService(), A11yController {
         when (command) {
             ActionCommand.GetUiTree -> getUiTreeResult()
             ActionCommand.DebugWindows -> debugWindowsResult()
+            is ActionCommand.LaunchApp -> launchApp(command)
             is ActionCommand.ClickNode -> clickNode(command.nodeId)
             is ActionCommand.InputText -> inputText(command.nodeId, command.text)
             is ActionCommand.Swipe -> swipe(command.direction)
             is ActionCommand.SystemAction -> performSystemAction(command.action)
+        }
+    }
+
+    private suspend fun launchApp(command: ActionCommand.LaunchApp): ToolResult = withContext(Dispatchers.IO) {
+        try {
+            val pm = packageManager
+            val target = if (command.byName) {
+                val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                val matches = pm.queryIntentActivities(query, 0)
+                    .filter { it.loadLabel(pm).toString() == command.target }
+                    .map { it.activityInfo.packageName }
+                    .distinct()
+                when (matches.size) {
+                    0 -> return@withContext ToolResult(false, "No launcher app named ${command.target}")
+                    1 -> matches.single()
+                    else -> return@withContext ToolResult(false, "Multiple matches. Specify package_name: ${matches.joinToString()}")
+                }
+            } else {
+                command.target
+            }
+            val intent = pm.getLaunchIntentForPackage(target)
+                ?: return@withContext ToolResult(false, "No visible launch activity for $target")
+            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            ToolResult(true, "Launch requested for $target")
+        } catch (e: ActivityNotFoundException) {
+            ToolResult(false, "Launch activity unavailable: ${e.message}")
+        } catch (e: SecurityException) {
+            ToolResult(false, "Launch denied: ${e.message}")
         }
     }
 
