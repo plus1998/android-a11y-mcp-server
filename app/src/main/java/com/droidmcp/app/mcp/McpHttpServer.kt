@@ -11,6 +11,7 @@ import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
 import io.modelcontextprotocol.kotlin.sdk.server.mcpStreamableHttp
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
+import io.modelcontextprotocol.kotlin.sdk.types.ImageContent
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.McpJson
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
@@ -72,14 +73,18 @@ class McpHttpServer(
     }
 }
 
-private fun com.droidmcp.app.model.ToolResult.toCallToolResult(): CallToolResult {
+internal fun com.droidmcp.app.model.ToolResult.toCallToolResult(): CallToolResult {
     val payload = buildJsonObject {
         put("success", success)
         put("message", message)
         data?.let { put("data", it) }
     }
     return CallToolResult(
-        content = listOf(TextContent(text = payload.toString())),
+        content = if (success && pngBase64 != null) {
+            listOf(ImageContent(data = pngBase64, mimeType = "image/png"))
+        } else {
+            listOf(TextContent(text = payload.toString()))
+        },
         isError = !this.success,
         structuredContent = payload,
     )

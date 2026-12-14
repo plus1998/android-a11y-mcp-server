@@ -64,6 +64,7 @@ class DroidAccessibilityService : AccessibilityService(), A11yController {
 
     override suspend fun execute(command: ActionCommand): ToolResult = withContext(Dispatchers.Main.immediate) {
         when (command) {
+            ActionCommand.TakeScreenshot -> captureDisplay()
             ActionCommand.GetUiTree -> getUiTreeResult()
             ActionCommand.DebugWindows -> debugWindowsResult()
             is ActionCommand.LaunchApp -> launchApp(command)

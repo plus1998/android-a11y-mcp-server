@@ -61,6 +61,10 @@ Tool Name
 Input Schema (JSON)
 返回值 (String/JSON)
 功能描述 (Description for LLM)
+take_screenshot
+{} (无参数)
+返回 MCP 图片内容（image/png），可直接供视觉模型读取。
+需要 Android 11 及以上版本并启用无障碍服务。截取默认屏幕，不写入相册。受保护内容可能显示为空白，连续调用过快会返回错误。
 get_ui_tree
 {} (无参数)
 序列化的精简 UI 树

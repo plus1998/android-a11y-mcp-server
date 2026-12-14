@@ -37,4 +37,5 @@ data class ToolResult(
     val success: Boolean,
     val message: String,
     val data: JsonElement? = null,
+    val pngBase64: String? = null,
 )

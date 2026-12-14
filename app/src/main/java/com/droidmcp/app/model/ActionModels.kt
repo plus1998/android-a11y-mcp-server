@@ -1,6 +1,7 @@
 package com.droidmcp.app.model
 
 sealed interface ActionCommand {
+    data object TakeScreenshot : ActionCommand
     data object GetUiTree : ActionCommand
     data object DebugWindows : ActionCommand
     data class LaunchApp(val target: String, val byName: Boolean) : ActionCommand

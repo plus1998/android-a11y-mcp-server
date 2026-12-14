@@ -24,6 +24,14 @@ data class ToolSpec(
 object McpToolRegistry {
     private val tools = listOf(
         ToolSpec(
+            name = "take_screenshot",
+            description = "Capture the default Android display as a PNG image. Requires Android 11 or newer.",
+            inputSchema = buildJsonObject {
+                put("type", "object")
+                put("properties", JsonObject(emptyMap()))
+            },
+        ),
+        ToolSpec(
             name = "get_ui_tree",
             description = "Capture current Android UI tree and return pruned interactive nodes.",
             inputSchema = buildJsonObject {
@@ -122,6 +130,7 @@ object McpToolRegistry {
                 }
                 ActionDispatcher.submit(ActionCommand.LaunchApp(value.content.trim(), byName = key == "app_name"))
             }
+            "take_screenshot" -> ActionDispatcher.submit(ActionCommand.TakeScreenshot)
             "get_ui_tree" -> ActionDispatcher.submit(ActionCommand.GetUiTree)
             "debug_windows" -> ActionDispatcher.submit(ActionCommand.DebugWindows)
             "click_node" -> {
