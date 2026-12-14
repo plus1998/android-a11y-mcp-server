@@ -1,165 +1,138 @@
-## Tailscale 远程访问与息屏保活
+<p align="center">
+  <img src="docs/logo.svg" width="104" height="104" alt="Droid MCP 图标">
+</p>
 
-1. 手机和客户端连接到同一 Tailscale 网络，使用 `http://<手机的 Tailscale IP>:3000/mcp`。Ktor 仍监听 `0.0.0.0:3000`，局域网也可访问，请限制可连接的设备。
-2. 在 Droid MCP 权限区点击「电池设置」，在系统列表里选择「所有应用」，将 Droid MCP 设为「不优化」或「无限制」。返回后查看白名单状态。厂商的后台运行选项可能与系统白名单分开，Tailscale 也需单独检查。
-3. 点击 Start。前台服务在运行期间持有 CPU 部分唤醒锁和 Wi-Fi 锁，屏幕仍可正常关闭。保活会增加耗电，无需远程访问时点击 Stop 释放锁。
+<h1 align="center">Droid MCP</h1>
 
-系统深度休眠、厂商省电策略和 VPN 断连仍可能导致 `fetch failed`。只有请求能到达手机时，远程唤醒才会生效。排查时先确认 Tailscale 可达、服务通知仍在，再检查两个应用的电池设置。
+<p align="center">
+  在 Android 手机上运行 MCP 服务，让 AI 客户端读取界面、截屏并操作应用。
+</p>
 
-### 远程亮屏
+<p align="center">
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#连接示例">连接示例</a> ·
+  <a href="#工具参考">工具参考</a> ·
+  <a href="#常见问题">常见问题</a> ·
+  <a href="#开发与测试">开发与测试</a>
+</p>
 
-调用 `wake_screen`，参数为 `{}`。已亮屏时仅查询状态。息屏时短暂申请亮屏锁，最多等待 2 秒确认系统进入交互状态，随后释放。示例返回值如下。
+Droid MCP 通过 Android 无障碍服务执行操作，使用 Ktor 在手机上提供 MCP Streamable HTTP 端点。客户端可以通过局域网或 Tailscale 直接连接手机。日常使用无需 Root、USB 调试或电脑端代理。
 
-```json
-{"success":true,"message":"Display awakened","data":{"screen_on":true,"is_locked":true}}
+例如，你可以让支持 MCP 的客户端执行下面的任务：
+
+> 唤醒手机并检查锁屏状态。如果已解锁，打开系统设置，读取当前界面，告诉我有哪些网络选项。不要修改设置。
+
+> [!WARNING]
+> 服务监听 `0.0.0.0:3000`，没有内置身份验证或 HTTPS。能访问此端口的设备可能读取屏幕并操作手机。只在可信网络启动，勿将端口暴露到公网。使用 Tailscale 时，局域网入口仍然存在。
+
+## 快速开始
+
+### 1. 安装应用
+
+需要 Android 9（API 28）或更高版本。截图需要 Android 11（API 30）或更高版本。
+
+已有 APK 时，直接在手机上安装。也可以使用 JDK 17 和 Android SDK Platform 34 从源码构建。首次构建前，在 Android Studio 中打开项目配置 SDK，或设置 `ANDROID_HOME`。
+
+```sh
+git clone https://github.com/plus1998/android-a11y-mcp-server.git
+cd android-a11y-mcp-server
+./gradlew :app:assembleDebug
 ```
 
-- `screen_on` 取自 `PowerManager.isInteractive`。若请求被拒绝或仍未亮屏，工具返回错误并附带状态。
-- `is_locked` 为系统锁屏界面正在显示或设备仍锁定。工具不会解锁。仅滑动解锁的设备可开启无障碍服务后调用 `swipe`，传入 `{"direction":"up"}`，再调用 `wake_screen` 确认状态。
+构建完成后，可以把 `app/build/outputs/apk/debug/app-debug.apk` 复制到手机，或在已连接调试设备的电脑上运行 `./gradlew :app:installDebug`。Windows 下使用 `gradlew.bat`。
 
-## 原有系统设计
+### 2. 启动手机端服务
 
-这是一份专为 LLM（如 Claude Code、Cursor、GPT-4）阅读和理解优化的标准系统设计文档。你可以直接将这份文档喂给代码生成大模型，它能精准理解上下文并生成高质量的代码。
-系统设计文档：Android Native MCP Server (基于 A11y)
-1. 项目概述 (Project Overview)
-项目名称: Droid-MCP-Native
-项目目标: 在 Android 设备端本地运行一个标准的 MCP (Model Context Protocol) Server，通过 HTTP Stream 传输向局域网内的 MCP Client（如 Claude）暴露 Android 系统的 UI 检视与操控能力。
-核心技术栈:
-语言: Kotlin
-UI 框架: Jetpack Compose
-网络服务: Ktor Server (Netty / CIO)
-MCP 协议实现: 官方 modelcontextprotocol/kotlin-sdk
-系统控制: Android AccessibilityService (A11y)
-后台保活: Android ForegroundService
-2. 系统架构 (System Architecture)
-系统采用单体 APK 架构，内部分为三层：UI 层、服务层、执行层。
-Plaintext
+1. 打开 **Droid MCP**，在「权限与保活」中点击「无障碍服务」旁的「设置」，找到并启用 Droid MCP。只有 `wake_screen` 可以独立于无障碍服务使用。
+2. 需要长时间息屏访问时，点击「电池优化」旁的「设置」，在系统列表中找到 Droid MCP，设为「不优化」或「无限制」。返回应用后查看白名单状态。使用 Tailscale 时也要单独检查它的电池策略。
+3. 点击「启动服务」，确认显示「服务运行中」。点击「复制地址」获取手机检测到的连接地址。
 
+### 3. 连接 MCP 客户端
 
-[ MCP Client (Claude/Cursor) ] 
-       | (LAN / Wi-Fi) 
-       | HTTP Stream /mcp (MCP 单端点)
-       V
-+---------------------------------------------------+
-|                  Android APK                      |
-|                                                   |
-|  [ 1. Presentation Layer (MainActivity) ]         |
-|  - 显示内网 IP:Port                                |
-|  - 显示当前注册的 MCP Tools 列表                   |
-|  - 权限状态指示器 (A11y, 通知权限)                 |
-|                                                   |
-|  [ 2. Service Layer (McpForegroundService) ]      |
-|  - 内置 Ktor Server 监听固定端口 3000                    |
-|  - 承载 `modelcontextprotocol/kotlin-sdk` 实例    |
-|  - 承载 MCP Stream 会话与生命周期                  |
-|                                                   |
-|  [ 3. Execution Layer (A11yActionDispatcher) ]    |
-|  - 获取屏幕节点 (AccessibilityNodeInfo)            |
-|  - 执行手势 (dispatchGesture)                      |
-|  - 执行全局动作 (GLOBAL_ACTION_HOME/BACK)          |
-+---------------------------------------------------+
+在支持 **Streamable HTTP** 的客户端中添加远程服务器，名称可填 `droid-mcp`。根据客户端所在网络选择地址，替换示例中的 IP。
 
+| 连接方式 | 示例 URL | 如何找到手机地址 |
+| --- | --- | --- |
+| 同一局域网 | `http://192.168.1.23:3000/mcp` | 手机 Wi-Fi 网络详情 |
+| Tailscale | `http://100.101.102.103:3000/mcp` | Tailscale 中该手机的 IPv4 地址 |
 
-3. 核心模块设计 (Core Modules)
-3.1 McpForegroundService (MCP 服务端)
-职责: 作为 Android 前台服务运行，确保 Ktor 服务器在应用退到后台时不被系统休眠。
-网络协议: 严格遵循 MCP 规范的 HTTP Stream 传输。
-路由: 使用单端点 `/mcp` 承载 MCP 会话与消息。
-SDK 集成: 使用 kotlin-sdk 的 Server 类构建，通过官方 Ktor 扩展挂载 MCP 路由。
-3.2 A11yService (无障碍服务执行器)
-职责: 继承 AccessibilityService，是实际与 Android 系统 UI 交互的模块。
-数据通信: 由于 A11yService 和 McpForegroundService 是独立的组件，需通过单例 (Singleton) 或 Kotlin Coroutines SharedFlow/Channel (如 ActionDispatcher 类) 进行指令下发和结果回调。
-3.3 MainActivity (可视化面板)
-职责: 提供直观的运行状态。
-核心 UI 元素:
-Server Status: 运行中/已停止 (🟢/🔴)。
-Network Info: http://<WIFI_IP>:<PORT>/mcp (提供一键复制按钮)。
-Tools List: 动态读取 MCP Server 实例中的 tools 列表并展示其 name 和 description。
-Permission Requests: 检查并引导开启无障碍权限的按钮。
-4. MCP Tools 接口契约 (API Contract)
-以下是注册到 MCP Server 的核心 Tools 定义，Client 通过调用这些 Tool 来控制手机。
-Tool Name
-Input Schema (JSON)
-返回值 (String/JSON)
-功能描述 (Description for LLM)
-wake_screen
-{} (无参数)
-唤醒默认屏幕并读取锁屏状态，无需开启无障碍服务。用法见文首。
-take_screenshot
-{} (无参数)
-返回 MCP 图片内容（image/png），可直接供视觉模型读取。
-需要 Android 11 及以上版本并启用无障碍服务。截取默认屏幕，不写入相册。受保护内容可能显示为空白，连续调用过快会返回错误。
-get_ui_tree
-{} (无参数)
-序列化的精简 UI 树
-捕获当前屏幕布局，提取可交互节点的 node_id、文本、描述和边界。
-click_node
-{"node_id": "string"}
-执行结果状态
-根据 get_ui_tree 返回的 node_id，计算其中心坐标并模拟点击。
-input_text
-{"node_id": "string", "text": "string"}
-执行结果状态
-点击指定节点并输入提供的文本字符串。
-swipe
-{"direction": "up/down/left/right"}
-执行结果状态
-在屏幕中央执行对应方向的全局滑动操作。
-launch_app
-{"package_name": "com.android.settings"} 或 {"app_name": "设置"}
-传入包名或当前系统语言下的完整桌面名称，二选一。同名时返回候选包名。
-需启用无障碍服务。成功表示已提交启动请求，可用 get_ui_tree 的 current_package 确认前台应用。
-system_action
-{"action": "home/back/recents"}
-执行结果状态
-触发 Android 系统级导航操作。
-5. 核心数据结构 (Data Structures)
-为了降低 LLM 的 Token 消耗，get_ui_tree 返回的数据必须经过剪枝 (Pruning)，排除不可见或无意义的节点。
-get_ui_tree Response Model (LLM 视图):
-JSON
+首页显示检测到的第一个可用 IPv4，不一定是希望使用的网卡地址。若显示 `127.0.0.1`，其他设备无法通过这个地址访问手机。切换网络后点击「刷新」。
 
+连接后查看工具列表，应有 **9 个工具**。先调用 `wake_screen` 并传入 `{}`，可同时验证连接和屏幕状态。该操作会点亮已熄灭的屏幕。
 
+## 连接示例
+
+下面是一次「打开系统设置并读取页面」的调用顺序。JSON 均为工具参数，客户端负责 MCP 会话和协议封装。
+
+| 步骤 | 工具 | 参数 | 如何判断下一步 |
+| --- | --- | --- | --- |
+| 1 | `wake_screen` | `{}` | 查看 `data.screen_on` 和 `data.is_locked`。需要凭据时，请机主解锁 |
+| 2 | `launch_app` | `{"package_name":"com.android.settings"}` | 成功表示已提交启动请求，等待页面出现 |
+| 3 | `get_ui_tree` | `{}` | 核对 `data.current_package`，从 `data.nodes` 读取可操作节点 |
+| 4 | `take_screenshot` | `{}` | 树中缺少图形内容时，可让支持图片的客户端查看 PNG |
+
+`wake_screen` 成功后可能仍处于锁屏状态。以下是亮屏但尚未解锁的返回示例。
+
+```json
 {
-  "screen_resolution": {"width": 1080, "height": 2400},
-  "current_package": "com.tencent.mm",
-  "nodes": [
-    {
-      "node_id": "n_001",
-      "class_type": "Button",
-      "text": "发送",
-      "content_desc": "",
-      "clickable": true,
-      "bounds": {"x_center": 950, "y_center": 2200}
-    },
-    {
-      "node_id": "n_002",
-      "class_type": "EditText",
-      "text": "",
-      "content_desc": "聊天输入框",
-      "clickable": true,
-      "bounds": {"x_center": 400, "y_center": 2200}
-    }
-  ]
+  "success": true,
+  "message": "Display awakened",
+  "data": {
+    "screen_on": true,
+    "is_locked": true
+  }
 }
+```
 
+屏幕已亮时仅查询状态。息屏时短暂申请亮屏锁，最多等待 2 秒确认设备进入交互状态。仅需滑动解锁的设备可尝试 `swipe` 并传入 `{"direction":"up"}`，然后再次检查锁屏状态。
 
-注：node_id 是 APK 在内存中生成的临时短 ID（如基于 Hash 或自增），避免将复杂的 Android 原生 ID 暴露给大模型。
-6. 关键交互流程 (Workflows)
-6.1 Server 启动流程
-用户打开 APK，触发 MainActivity。
-检查 Wi-Fi 连接，获取局域网 IPv4 地址。
-检查并请求 A11y 权限。
-启动 McpForegroundService，初始化 Server 实例并注册 Tools。
-启动 Ktor 引擎监听固定端口 3000，绑定 MCP HTTP Stream 路由 `/mcp`。
-UI 状态更新为“Server Running”，显示 IP 和 Tools 列表。
-6.2 Tool Call 寻址与执行流程 (以点击为例)
-Client 通过 MCP 会话调用 `tools/call`（如 `click_node`）。
-Ktor 路由将消息交给 Kotlin MCP SDK。
-MCP SDK 路由到 click_node 的处理函数。
-处理函数通过 ActionDispatcher 将指令传递给后台运行的 A11yService。
-A11yService 根据 n_001 在缓存树中查找到对应的屏幕坐标，调用 dispatchGesture 模拟点击。
-执行完毕后，协程恢复，MCP SDK 向 Client 返回 ToolResult。
-7. 约束与注意事项 (Constraints & Notes for LLM generation)
-线程安全: Ktor 请求在后台线程执行，而某些 A11y 操作可能需要在主线程或特定协程上下文中调度。请合理使用 Dispatchers.Main 和 Dispatchers.IO。
-内存泄露防护: 缓存的 AccessibilityNodeInfo 必须在屏幕变化或 AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED 时及时 .recycle() 和清空。
-网络权限: 必须在 AndroidManifest.xml 中声明 INTERNET, ACCESS_WIFI_STATE, FOREGROUND_SERVICE，以及为 A11y 服务配置 XML meta-data。
+## 工具参考
+
+| 工具 | 参数示例 | 行为 |
+| --- | --- | --- |
+| `wake_screen` | `{}` | 唤醒屏幕并返回交互状态和锁屏状态，不会自动解锁 |
+| `launch_app` | `{"app_name":"设置"}` 或 `{"package_name":"com.android.settings"}` | 按完整桌面名称或包名启动应用，二选一。同名时返回候选包名 |
+| `get_ui_tree` | `{}` | 返回屏幕分辨率、当前包名、精简节点列表及中心坐标 |
+| `take_screenshot` | `{}` | 返回 MCP 图片内容 `image/png`，不写入相册。受保护内容可能为空白 |
+| `click_node` | `{"node_id":"n_003"}` | 点击节点中心 |
+| `input_text` | `{"node_id":"n_005","text":"Wi-Fi"}` | 聚焦可编辑节点并设置文本 |
+| `swipe` | `{"direction":"up"}` | 滑动方向支持 `up`、`down`、`left`、`right` |
+| `system_action` | `{"action":"back"}` | 系统导航支持 `home`、`back`、`recents` |
+| `debug_windows` | `{}` | 检查无障碍窗口和根节点，排查界面树缺失 |
+
+**节点 ID 只适用于最近一次读取的界面。** 示例中的 `n_003` 和 `n_005` 是占位值。跳转、滚动或弹出对话框后，重新调用 `get_ui_tree`，再使用新返回的 ID。多个客户端共用同一份节点缓存。
+
+## 常见问题
+
+### 息屏一段时间后出现 `fetch failed`
+
+先确认手机端服务通知仍在，再核对客户端使用的 IP、端口和 `/mcp` 路径。使用 Tailscale 时，检查两端是否在线以及访问规则是否允许连接手机的 TCP 3000 端口。
+
+前台服务运行期间持有 CPU 部分唤醒锁和 Wi-Fi 锁。系统深度休眠、厂商后台限制或 VPN 断连仍可能中断连接。请求必须先到达手机，`wake_screen` 才能生效。保活会增加耗电，使用结束后点击「停止服务」释放锁。
+
+### 能亮屏，但其他工具返回 `AccessibilityService unavailable`
+
+检查系统无障碍设置中 Droid MCP 是否开启。若显示已开启但服务未连接，关闭再重新开启，返回首页刷新。亮屏工具直接访问系统电源服务，因此它可以单独运行。
+
+### 页面内容为空，或点击位置不对
+
+检查锁屏状态并等待页面稳定，再读取界面树。用 `debug_windows` 查看当前窗口。对于自绘界面，可通过截图查看可见内容。若出现 `Unknown node_id`，使用新界面树里的 ID 重试。
+
+## 开发与测试
+
+```sh
+./gradlew :app:test             # Debug 和 Release 单元测试
+./gradlew :app:assembleDebug    # 生成调试 APK
+```
+
+调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。单元测试覆盖工具参数、结果编码和唤醒状态分支。验证系统权限、手势、截图和息屏网络时，需要在 Android 设备上实际运行。
+
+| 模块 | 职责 |
+| --- | --- |
+| [ui](app/src/main/java/com/droidmcp/app/ui) | Compose 首页、权限状态和服务控制 |
+| [service](app/src/main/java/com/droidmcp/app/service) | 前台服务、保活锁、屏幕唤醒 |
+| [mcp](app/src/main/java/com/droidmcp/app/mcp) | Ktor 路由、工具注册、参数解析和 MCP 响应 |
+| [a11y](app/src/main/java/com/droidmcp/app/a11y) | 界面树、应用启动、手势、输入和截图 |
+| [test](app/src/test/java/com/droidmcp/app/mcp) | MCP 工具单元测试 |
+
+提交问题时，请附上 Android 版本、设备型号、连接方式、复现步骤和脱敏后的工具返回值。请移除截图、界面树和日志中的个人信息。
