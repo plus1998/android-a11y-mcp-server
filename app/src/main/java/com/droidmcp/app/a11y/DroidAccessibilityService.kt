@@ -8,6 +8,7 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
 import android.util.DisplayMetrics
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -68,6 +69,7 @@ class DroidAccessibilityService : AccessibilityService(), A11yController {
             ActionCommand.GetUiTree -> getUiTreeResult()
             ActionCommand.DebugWindows -> debugWindowsResult()
             is ActionCommand.LaunchApp -> launchApp(command)
+            is ActionCommand.LongPress -> longPress(command)
             is ActionCommand.ClickNode -> clickNode(command.nodeId)
             is ActionCommand.InputText -> inputText(command.nodeId, command.text)
             is ActionCommand.Swipe -> swipe(command.direction)
@@ -256,7 +258,7 @@ class DroidAccessibilityService : AccessibilityService(), A11yController {
                 val text = node.text?.toString().orEmpty().trim()
                 val desc = node.contentDescription?.toString().orEmpty().trim()
                 val classType = node.className?.toString().orEmpty().substringAfterLast('.')
-                val meaningful = node.isClickable ||
+                val meaningful = node.isClickable || node.isLongClickable ||
                     node.isFocusable ||
                     node.isEditable ||
                     text.isNotEmpty() ||
@@ -327,7 +329,7 @@ class DroidAccessibilityService : AccessibilityService(), A11yController {
             val text = node.text?.toString().orEmpty().trim()
             val desc = node.contentDescription?.toString().orEmpty().trim()
             val classType = node.className?.toString().orEmpty().substringAfterLast('.')
-            val meaningful = node.isClickable ||
+            val meaningful = node.isClickable || node.isLongClickable ||
                 node.isFocusable ||
                 node.isEditable ||
                 text.isNotEmpty() ||
@@ -350,6 +352,7 @@ class DroidAccessibilityService : AccessibilityService(), A11yController {
                     text = text,
                     content_desc = desc,
                     clickable = node.isClickable,
+                    long_clickable = node.isLongClickable,
                     bounds = center,
                 )
             }
@@ -364,10 +367,19 @@ class DroidAccessibilityService : AccessibilityService(), A11yController {
         }
     }
 
+    private suspend fun longPress(command: ActionCommand.LongPress): ToolResult {
+        val center = nodeCenterCache[command.nodeId]
+            ?: return ToolResult(false, "Unknown node_id: ${command.nodeId}")
+        val duration = command.durationMs ?: maxOf(800L, ViewConfiguration.getLongPressTimeout() + 150L)
+        val ok = dispatchPress(center.x_center.toFloat(), center.y_center.toFloat(), duration)
+        return if (ok) ToolResult(true, "Long press completed (${duration} ms)")
+        else ToolResult(false, "Long press rejected or cancelled")
+    }
+
     private suspend fun clickNode(nodeId: String): ToolResult {
         val center = nodeCenterCache[nodeId]
             ?: return ToolResult(success = false, message = "Unknown node_id: $nodeId")
-        val ok = dispatchTap(center.x_center.toFloat(), center.y_center.toFloat())
+        val ok = dispatchPress(center.x_center.toFloat(), center.y_center.toFloat())
         return if (ok) ToolResult(true, "clicked") else ToolResult(false, "tap failed")
     }
 
@@ -375,7 +387,7 @@ class DroidAccessibilityService : AccessibilityService(), A11yController {
         val center = nodeCenterCache[nodeId]
             ?: return ToolResult(success = false, message = "Unknown node_id: $nodeId")
 
-        val tapped = dispatchTap(center.x_center.toFloat(), center.y_center.toFloat())
+        val tapped = dispatchPress(center.x_center.toFloat(), center.y_center.toFloat())
         if (!tapped) return ToolResult(false, "focus tap failed")
 
         val target = findEditableNode(rootInActiveWindow)
@@ -447,10 +459,10 @@ class DroidAccessibilityService : AccessibilityService(), A11yController {
         return null
     }
 
-    private suspend fun dispatchTap(x: Float, y: Float): Boolean {
+    private suspend fun dispatchPress(x: Float, y: Float, durationMs: Long = 60L): Boolean {
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
             .build()
         return dispatchGestureSuspend(gesture)
     }

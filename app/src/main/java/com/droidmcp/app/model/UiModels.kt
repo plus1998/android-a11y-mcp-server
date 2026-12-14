@@ -22,6 +22,7 @@ data class UiNode(
     val text: String,
     val content_desc: String,
     val clickable: Boolean,
+    val long_clickable: Boolean,
     val bounds: BoundsCenter,
 )
 

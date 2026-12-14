@@ -24,6 +24,9 @@ data class ToolSpec(
 )
 
 object McpToolRegistry {
+    private const val MIN_PRESS_MS = 500L
+    private const val MAX_PRESS_MS = 10_000L
+
     private val tools = listOf(
         ToolSpec(
             name = "wake_screen",
@@ -64,6 +67,22 @@ object McpToolRegistry {
                 put("type", "object")
                 putJsonObject("properties") {
                     putJsonObject("node_id") { put("type", "string") }
+                }
+                put("required", JsonArray(listOf(JsonPrimitive("node_id"))))
+            },
+        ),
+        ToolSpec(
+            name = "long_press",
+            description = "Hold the center of a node from get_ui_tree. Omit duration_ms for a system-aware long press.",
+            inputSchema = buildJsonObject {
+                put("type", "object")
+                putJsonObject("properties") {
+                    putJsonObject("node_id") { put("type", "string") }
+                    putJsonObject("duration_ms") {
+                        put("type", "integer")
+                        put("minimum", MIN_PRESS_MS)
+                        put("maximum", MAX_PRESS_MS)
+                    }
                 }
                 put("required", JsonArray(listOf(JsonPrimitive("node_id"))))
             },
@@ -152,6 +171,20 @@ object McpToolRegistry {
                 val nodeId = arguments["node_id"]?.jsonPrimitive?.contentOrNull
                 if (nodeId.isNullOrBlank()) ToolResult(false, "missing node_id")
                 else ActionDispatcher.submit(ActionCommand.ClickNode(nodeId))
+            }
+            "long_press" -> {
+                val id = arguments["node_id"] as? JsonPrimitive
+                if (id == null || !id.isString || id.content.isBlank()) {
+                    return ToolResult(false, "node_id must be a non-empty string")
+                }
+                val duration = arguments["duration_ms"]?.let { value ->
+                    val ms = (value as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toLongOrNull()
+                    if (ms == null || ms !in MIN_PRESS_MS..MAX_PRESS_MS) {
+                        return ToolResult(false, "duration_ms must be an integer from $MIN_PRESS_MS to $MAX_PRESS_MS")
+                    }
+                    ms
+                }
+                ActionDispatcher.submit(ActionCommand.LongPress(id.content.trim(), duration))
             }
             "input_text" -> {
                 val nodeId = arguments["node_id"]?.jsonPrimitive?.contentOrNull

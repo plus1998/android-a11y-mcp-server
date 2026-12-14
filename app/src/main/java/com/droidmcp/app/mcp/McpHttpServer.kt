@@ -20,6 +20,8 @@ import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 
@@ -64,7 +66,10 @@ internal class McpHttpServer(
             server.addTool(
                 name = tool.name,
                 description = tool.description,
-                inputSchema = ToolSchema(properties = properties),
+                inputSchema = ToolSchema(
+                    properties = properties,
+                    required = tool.inputSchema["required"]?.jsonArray?.map { it.jsonPrimitive.content },
+                ),
             ) { request ->
                 val args = request.arguments ?: JsonObject(emptyMap())
                 val result = McpToolRegistry.callTool(tool.name, args, screenPower)
