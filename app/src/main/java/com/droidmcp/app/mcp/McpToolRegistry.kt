@@ -1,5 +1,7 @@
 package com.droidmcp.app.mcp
 
+import com.droidmcp.app.service.ScreenPower
+import com.droidmcp.app.service.wakeScreen
 import com.droidmcp.app.dispatch.ActionDispatcher
 import com.droidmcp.app.model.ActionCommand
 import com.droidmcp.app.model.NavAction
@@ -23,6 +25,14 @@ data class ToolSpec(
 
 object McpToolRegistry {
     private val tools = listOf(
+        ToolSpec(
+            name = "wake_screen",
+            description = "Wake the display without unlocking it. Returns data.screen_on and data.is_locked.",
+            inputSchema = buildJsonObject {
+                put("type", "object")
+                put("properties", JsonObject(emptyMap()))
+            },
+        ),
         ToolSpec(
             name = "take_screenshot",
             description = "Capture the default Android display as a PNG image. Requires Android 11 or newer.",
@@ -117,8 +127,13 @@ object McpToolRegistry {
 
     fun listTools(): List<ToolSpec> = tools
 
-    suspend fun callTool(name: String, arguments: JsonObject): ToolResult {
+    internal suspend fun callTool(
+        name: String,
+        arguments: JsonObject,
+        screenPower: ScreenPower? = null,
+    ): ToolResult {
         return when (name) {
+            "wake_screen" -> screenPower?.wakeScreen() ?: ToolResult(false, "Power service unavailable")
             "launch_app" -> {
                 val key = arguments.keys.singleOrNull()
                 if (key != "package_name" && key != "app_name") {

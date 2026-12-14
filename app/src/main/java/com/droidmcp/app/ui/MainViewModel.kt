@@ -1,7 +1,10 @@
 package com.droidmcp.app.ui
 
 import android.app.Application
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -44,6 +47,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 accessibilityEnabled = accessibilityEnabled,
+                batteryExempt = app.getSystemService(PowerManager::class.java)
+                    .isIgnoringBatteryOptimizations(app.packageName),
                 ipAddress = NetworkUtils.localIpv4Address(),
                 tools = McpToolRegistry.listTools().map { tool ->
                     ToolUi(name = tool.name, description = tool.description)
@@ -58,6 +63,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stopServer() {
         McpForegroundService.stop(app)
+    }
+
+    fun openBatterySettings() {
+        try {
+            app.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: ActivityNotFoundException) {
+            app.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
     }
 
     fun openAccessibilitySettings() {
@@ -76,6 +91,7 @@ data class ToolUi(
 data class MainUiState(
     val serverState: ServerState = ServerState(),
     val ipAddress: String = "127.0.0.1",
+    val batteryExempt: Boolean = false,
     val accessibilityEnabled: Boolean = false,
     val tools: List<ToolUi> = emptyList(),
 ) {

@@ -1,5 +1,6 @@
 package com.droidmcp.app.mcp
 
+import com.droidmcp.app.service.ScreenPower
 import io.ktor.server.cio.CIO
 import io.ktor.server.cio.CIOApplicationEngine
 import io.ktor.server.engine.EmbeddedServer
@@ -22,7 +23,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 
-class McpHttpServer(
+internal class McpHttpServer(
+    private val screenPower: ScreenPower,
     private val port: Int = 3000,
 ) {
     private val mcpServer by lazy { buildMcpServer() }
@@ -65,7 +67,7 @@ class McpHttpServer(
                 inputSchema = ToolSchema(properties = properties),
             ) { request ->
                 val args = request.arguments ?: JsonObject(emptyMap())
-                val result = McpToolRegistry.callTool(tool.name, args)
+                val result = McpToolRegistry.callTool(tool.name, args, screenPower)
                 result.toCallToolResult()
             }
         }

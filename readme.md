@@ -1,3 +1,24 @@
+## Tailscale 远程访问与息屏保活
+
+1. 手机和客户端连接到同一 Tailscale 网络，使用 `http://<手机的 Tailscale IP>:3000/mcp`。Ktor 仍监听 `0.0.0.0:3000`，局域网也可访问，请限制可连接的设备。
+2. 在 Droid MCP 权限区点击「电池设置」，在系统列表里选择「所有应用」，将 Droid MCP 设为「不优化」或「无限制」。返回后查看白名单状态。厂商的后台运行选项可能与系统白名单分开，Tailscale 也需单独检查。
+3. 点击 Start。前台服务在运行期间持有 CPU 部分唤醒锁和 Wi-Fi 锁，屏幕仍可正常关闭。保活会增加耗电，无需远程访问时点击 Stop 释放锁。
+
+系统深度休眠、厂商省电策略和 VPN 断连仍可能导致 `fetch failed`。只有请求能到达手机时，远程唤醒才会生效。排查时先确认 Tailscale 可达、服务通知仍在，再检查两个应用的电池设置。
+
+### 远程亮屏
+
+调用 `wake_screen`，参数为 `{}`。已亮屏时仅查询状态。息屏时短暂申请亮屏锁，最多等待 2 秒确认系统进入交互状态，随后释放。示例返回值如下。
+
+```json
+{"success":true,"message":"Display awakened","data":{"screen_on":true,"is_locked":true}}
+```
+
+- `screen_on` 取自 `PowerManager.isInteractive`。若请求被拒绝或仍未亮屏，工具返回错误并附带状态。
+- `is_locked` 为系统锁屏界面正在显示或设备仍锁定。工具不会解锁。仅滑动解锁的设备可开启无障碍服务后调用 `swipe`，传入 `{"direction":"up"}`，再调用 `wake_screen` 确认状态。
+
+## 原有系统设计
+
 这是一份专为 LLM（如 Claude Code、Cursor、GPT-4）阅读和理解优化的标准系统设计文档。你可以直接将这份文档喂给代码生成大模型，它能精准理解上下文并生成高质量的代码。
 系统设计文档：Android Native MCP Server (基于 A11y)
 1. 项目概述 (Project Overview)
@@ -28,7 +49,7 @@ Plaintext
 |  - 权限状态指示器 (A11y, 通知权限)                 |
 |                                                   |
 |  [ 2. Service Layer (McpForegroundService) ]      |
-|  - 内置 Ktor Server 监听动态端口                    |
+|  - 内置 Ktor Server 监听固定端口 3000                    |
 |  - 承载 `modelcontextprotocol/kotlin-sdk` 实例    |
 |  - 承载 MCP Stream 会话与生命周期                  |
 |                                                   |
@@ -61,6 +82,9 @@ Tool Name
 Input Schema (JSON)
 返回值 (String/JSON)
 功能描述 (Description for LLM)
+wake_screen
+{} (无参数)
+唤醒默认屏幕并读取锁屏状态，无需开启无障碍服务。用法见文首。
 take_screenshot
 {} (无参数)
 返回 MCP 图片内容（image/png），可直接供视觉模型读取。
@@ -126,7 +150,7 @@ JSON
 检查 Wi-Fi 连接，获取局域网 IPv4 地址。
 检查并请求 A11y 权限。
 启动 McpForegroundService，初始化 Server 实例并注册 Tools。
-启动 Ktor 引擎监听动态端口，绑定 MCP HTTP Stream 路由 `/mcp`。
+启动 Ktor 引擎监听固定端口 3000，绑定 MCP HTTP Stream 路由 `/mcp`。
 UI 状态更新为“Server Running”，显示 IP 和 Tools 列表。
 6.2 Tool Call 寻址与执行流程 (以点击为例)
 Client 通过 MCP 会话调用 `tools/call`（如 `click_node`）。

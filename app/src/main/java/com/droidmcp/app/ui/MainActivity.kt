@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
                 onRefresh = viewModel::refreshStaticData,
                 onStart = viewModel::startServer,
                 onStop = viewModel::stopServer,
+                onOpenBatterySettings = viewModel::openBatterySettings,
                 onOpenA11ySettings = viewModel::openAccessibilitySettings,
             )
         }
@@ -58,6 +59,7 @@ private fun MainScreen(
     onRefresh: () -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit,
+    onOpenBatterySettings: () -> Unit,
     onOpenA11ySettings: () -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
@@ -93,6 +95,10 @@ private fun MainScreen(
                     TextButton(onClick = onOpenA11ySettings) {
                         Text("Open A11y Settings")
                     }
+                }
+                Text(if (state.batteryExempt) "电池优化白名单：已加入" else "电池优化白名单：未加入")
+                TextButton(onClick = onOpenBatterySettings) {
+                    Text("电池设置 · 将 Droid MCP 设为无限制或忽略优化")
                 }
                 state.serverState.lastError?.let { err ->
                     Text(text = "Error: $err", color = MaterialTheme.colorScheme.error)
